@@ -1,3 +1,5 @@
+# test notebook
+cs336_basics/transformer_lm/notebooks/*
 # local runs
 cs336_basics/bpe_tokenizer/tests
 

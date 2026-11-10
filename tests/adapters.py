@@ -11,6 +11,8 @@ from torch import Tensor
 from cs336_basics.bpe_tokenizer.tokenizer_trainer import TokenizerTrainer
 from cs336_basics.bpe_tokenizer.tokenizer import Tokenizer
 from cs336_basics.transformer_lm.transformer_blocks import LinearLayer, EmbeddingLayer, RMSLayerNorm
+from cs336_basics.transformer_lm.pre_norm_blocks import SwiGluFFN
+from einops import rearrange
 
 
 def run_linear(
@@ -31,7 +33,9 @@ def run_linear(
     Returns:
         Float[Tensor, "... d_out"]: The transformed output of your linear module.
     """
-    #print("d_in:", d_in, "d_out:", d_out, "in_features.shape:", in_features.shape)
+    print("d_in:", d_in, "d_out:", d_out, "in_features.shape:", in_features.shape)
+    print("weights.shape:", weights.shape)
+    
     linear_layer = LinearLayer(d_in, d_out)
     #linear_layer.weight.data = weights
     linear_layer.load_state_dict({"weight": weights})
@@ -91,7 +95,15 @@ def run_swiglu(
     # swiglu.w1.weight.data = w1_weight
     # swiglu.w2.weight.data = w2_weight
     # swiglu.w3.weight.data = w3_weight
-    raise NotImplementedError
+
+    #raise NotImplementedError
+
+    swiglu = SwiGluFFN(d_model=d_model)
+    swiglu.w1.data = w1_weight
+    swiglu.w2.data = w2_weight
+    swiglu.w3.data = w3_weight
+
+    return swiglu(in_features)
 
 
 def run_scaled_dot_product_attention(

@@ -7,8 +7,10 @@ represented as a matrix B of shape (height × width, height × width).
 import torch
 from einops import rearrange, einsum
 import einx as ex
+
 channels_last = torch.randn(64, 32, 32, 3) # (batch, height, width, channel)
 B = torch.randn(32*32, 32*32)
+
 ## Rearrange an image tensor for mixing across all pixels
 channels_last_flat = channels_last.view(
 -1, channels_last.size(1) * channels_last.size(2), channels_last.size(3)
@@ -17,6 +19,7 @@ channels_first_flat = channels_last_flat.transpose(1, 2)
 channels_first_flat_transformed = channels_first_flat @ B.T
 channels_last_flat_transformed = channels_first_flat_transformed.transpose(1, 2)
 channels_last_transformed = channels_last_flat_transformed.view(*channels_last.shape)
+
 # Instead, using einops:
 height = width = 32
 ## Rearrange replaces clunky torch view + transpose

@@ -68,7 +68,7 @@ class RMSLayerNorm(torch.nn.Module):
         super().__init__() 
         self.d_model = d_model
         self.eps = eps
-        self.g = torch.nn.Parameter(torch.ones(d_model))
+        self.g = torch.nn.Parameter(torch.ones(d_model)) # (d_model)
         if device is not None:
             self.g = self.g.to(device)
         if dtype is not None:
@@ -81,12 +81,12 @@ class RMSLayerNorm(torch.nn.Module):
         rms_a = reduce(x**2, "... d_model -> ... 1", reduction="mean") + self.eps
         rms_a = torch.sqrt(rms_a)
 
-        x_norm = x / rms_a
+        x_norm = torch.divide(x, rms_a)
         
-
-        #result = x_norm * self.g
-        result = x_norm * self.g
+        result = torch.mul(x_norm, self.g) #
         return result.to(in_dtype)
+
+
 
 
 
