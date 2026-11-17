@@ -1,22 +1,28 @@
 import torch
 from cs336_basics.transformer_lm.helpers.weight_init import linear_weight_init
+from jaxtyping import TorchTensor
+from einops import einsum, rearrange
 
 
 class SiLU(torch.nn.Module):
+    """
+    SiLU activation function module.
+    """
     def __init__(self):
         super().__init__()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         out = torch.einsum("b ..., b ... -> b ...", x, torch.sigmoid(x))
         return out
+       
 
 class SwiGluFFN(torch.nn.Module):
     """
     Feed-Forward position wise network block.
-    Args:
-        d_model: hidden dimension of the model
-        device: torch.device | None = None Device to store the parameters on
-        dtype: torch.dtype | None = None Data type of the parameters
+    Attributes:
+        d_model (int): hidden dimension of the model
+        device (torch.device | None): Device to store the parameters on
+        dtype (torch.dtype | None): Data type of the parameters
     """
     def __init__(self, d_model: int, device=None, dtype=None):
         super().__init__()
@@ -25,6 +31,8 @@ class SwiGluFFN(torch.nn.Module):
         self.w1 = torch.nn.Parameter(linear_weight_init(self.d_ff, d_model))
         self.w2 = torch.nn.Parameter(linear_weight_init(d_model, self.d_ff))
         self.w3 = torch.nn.Parameter(linear_weight_init(self.d_ff, self.d_model))
+
+        self.silu = SiLU() 
         if device is not None:
             self.w1 = self.w1.to(device)
             self.w2 = self.w2.to(device)
@@ -42,8 +50,8 @@ class SwiGluFFN(torch.nn.Module):
         # x [batch, seq, d_model]
         # SiLU
         silu_input_linear = torch.einsum("o i , b ... i -> b ... o", self.w1, x)
-        silu_out = torch.einsum("b ...o, b ...o -> b ...o", silu_input_linear, torch.sigmoid(silu_input_linear))
-        
+        #silu_out = torch.einsum("b ...o, b ...o -> b ...o", silu_input_linear, torch.sigmoid(silu_input_linear))
+        silu_out = self.silu(silu_input_linear)
         
         glu_input_linear = torch.einsum("o i , b ... i -> b ... o", self.w3, x)
 
@@ -52,3 +60,42 @@ class SwiGluFFN(torch.nn.Module):
         swiglu_out = torch.einsum("i o, b ...o -> b ...i", self.w2, glu_out)
 
         return swiglu_out
+
+
+class RotaryPositionalEmbedding(torch.nn.Module):
+    """
+    Rotary Positional Embedding module.
+    Args:
+        theta (float): Base frequency for the rotary embeddings
+        d_k (int): Dimension of the key/query vectors
+        max_seq_len (int): Maximum sequence length that the embedding can handle
+        device (torch.device | None): Device to store the parameters on
+    """
+    def __init__(self, theta: float, d_k: int, max_seq_len: int, device=None):
+        super().__init__()
+        self.theta = theta
+        self.d_k = d_k
+        self.max_seq_len = max_seq_len
+        self.device = device
+
+        self.i = torch.arange(self.max_seq_len, device=self.device)
+        self.den = torch.tensor([self.theta ** ((2*k - 2)/self.d_k) for k in range(1, self.d_k//2 + 1)],
+                                 device=self.device)
+
+        self.rotation_freq = torch.einsum("i, k -> i k", self.i, 1/self.den)
+
+        rotation_matrix= torch.Tensor([
+            [
+                [torch.cos(self.rotation_freq[i, k]), -torch.sin(self.rotation_freq[i, k])],
+                [torch.sin(self.rotation_freq[i, k]), torch.cos(self.rotation_freq[i, k])]
+            ]
+            for i in range(self.max_seq_len) for k in range(self.d_k//2)
+        ])
+        self.register_buffer("rotation_matrix", rotation_matrix) 
+        
+
+    def forward(self, x: torch.Tensor, token_positions: torch.Tensor) -> torch.Tensor:
+        # x [batch, seq, d_model]
+        # token_positions [batch, seq]
+        # Apply rotary positional embedding
+        x_rot = torch.einsum("... i j, ... i k -> ... j k", self.rotation_matrix[token_positions], x)
