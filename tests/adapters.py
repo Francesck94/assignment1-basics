@@ -12,6 +12,7 @@ from cs336_basics.bpe_tokenizer.tokenizer_trainer import TokenizerTrainer
 from cs336_basics.bpe_tokenizer.tokenizer import Tokenizer
 from cs336_basics.transformer_lm.transformer_blocks import LinearLayer, EmbeddingLayer, RMSLayerNorm
 from cs336_basics.transformer_lm.pre_norm_blocks import SwiGluFFN
+from cs336_basics.transformer_lm.pre_norm_blocks import RotaryPositionalEmbedding
 from einops import rearrange
 
 
@@ -220,7 +221,9 @@ def run_rope(
     Returns:
         Float[Tensor, " ... sequence_length d_k"]: Tensor with RoPEd input.
     """
-    raise NotImplementedError
+    #raise NotImplementedError
+    rope = RotaryPositionalEmbedding(theta=theta, d_k=d_k, max_seq_len=max_seq_len, device=in_query_or_key.device)
+    return rope(in_query_or_key, token_positions)
 
 
 def run_transformer_block(
