@@ -1,20 +1,22 @@
 import torch
 from cs336_basics.transformer_lm.helpers.weight_init import linear_weight_init
-#from jaxtyping import TorchTensor
-from einops import einsum, rearrange
+from jaxtyping import Float
+from einops import einsum, rearrange, reduce
 
 
 class SiLU(torch.nn.Module):
     """
     SiLU activation function module.
     """
+
     def __init__(self):
         super().__init__()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        out = torch.einsum("b ..., b ... -> b ...", x, torch.sigmoid(x))
+        x_sigmoid = torch.sigmoid(x)
+        out = torch.einsum("b ..., b ... -> b ...", x, x_sigmoid)
         return out
-       
+
 
 class SwiGluFFN(torch.nn.Module):
     """
@@ -24,15 +26,16 @@ class SwiGluFFN(torch.nn.Module):
         device (torch.device | None): Device to store the parameters on
         dtype (torch.dtype | None): Data type of the parameters
     """
+
     def __init__(self, d_model: int, device=None, dtype=None):
         super().__init__()
         self.d_model = d_model
-        self.d_ff = int(d_model * 8/3)
+        self.d_ff = int(d_model * 8 / 3)
         self.w1 = torch.nn.Parameter(linear_weight_init(self.d_ff, d_model))
         self.w2 = torch.nn.Parameter(linear_weight_init(d_model, self.d_ff))
         self.w3 = torch.nn.Parameter(linear_weight_init(self.d_ff, self.d_model))
 
-        self.silu = SiLU() 
+        self.silu = SiLU()
         if device is not None:
             self.w1 = self.w1.to(device)
             self.w2 = self.w2.to(device)
@@ -43,70 +46,238 @@ class SwiGluFFN(torch.nn.Module):
             self.w3 = self.w3.to(dtype)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        Forward pass for the SwiGluFFN block.
+
+        Args:
+            x (torch.Tensor): Input tensor of shape (batch, sequence_length, d_model)
+
+        Returns:
+            torch.Tensor: Output tensor of shape (batch, sequence_length, d_model)
+        """
         # Implement the feed-forward network forward pass
         # Typically consists of two linear layers with a non-linearity in between
         # Here we just return the input for now as a placeholder
-        
+
         # x [batch, seq, d_model]
-        # SiLU
+        # Linear transformation for SiLU input: W1 @ x.T
         silu_input_linear = torch.einsum("o i , b ... i -> b ... o", self.w1, x)
-        #silu_out = torch.einsum("b ...o, b ...o -> b ...o", silu_input_linear, torch.sigmoid(silu_input_linear))
-        silu_out = self.silu(silu_input_linear)
-        
+        # silu_out = torch.einsum("b ...o, b ...o -> b ...o", silu_input_linear, torch.sigmoid(silu_input_linear))
+        silu_out = self.silu(silu_input_linear)  # [batch, seq, d_model]
+
+        # Linear transformation for GLU input: W3 * x
         glu_input_linear = torch.einsum("o i , b ... i -> b ... o", self.w3, x)
 
-        glu_out = torch.einsum("b ...o, b ...o -> b ...o", silu_out, glu_input_linear)
+        glu_out = torch.einsum("b ...o, b ...o -> b ... o", silu_out, glu_input_linear)
 
-        swiglu_out = torch.einsum("i o, b ...o -> b ...i", self.w2, glu_out)
+        swiglu_out = torch.einsum("i o, b ...o -> b ... i", self.w2, glu_out)
 
         return swiglu_out
 
 
+# class RotaryPositionalEmbedding(torch.nn.Module):
+#     """
+#     A module for applying Rotary Positional Embedding to input tensors.
+#     Attributes:
+#         theta (float): Base frequency for the rotary embeddings
+#         d_k (int): Dimension of the key/query vectors
+#         max_seq_len (int): Maximum sequence length that the embedding can handle
+#         device (torch.device | None): Device to store the parameters on
+#         rotation_matrix_shaped (torch.Tensor): Precomputed rotation matrices for the rotary embeddings
+#     """
+#     def __init__(self, theta: float, d_k: int, max_seq_len: int, device=None):
+#         super().__init__()
+#         self.theta = theta
+#         #self.theta = torch.deg2rad(torch.tensor(theta))  # Radians per token position
+
+#         self.d_k = d_k
+#         self.max_seq_len = max_seq_len
+#         self.device = device
+
+#         self.i = torch.arange(self.max_seq_len, device=self.device)
+#         exponent = torch.tensor([(2*k - 2)/self.d_k for k in range(1, self.d_k//2 + 1)], device=self.device)
+#         self.den = torch.tensor([self.theta ** e for e in exponent], device=self.device)
+
+#         self.rotation_freq = torch.einsum("i, k -> i k", self.i, 1/self.den)
+
+#         #print(type(self.rotation_freq))
+
+#         rotation_matrix= torch.Tensor([
+#             [
+#                 [torch.cos(self.rotation_freq[i, k]), -torch.sin(self.rotation_freq[i, k])],
+#                 [torch.sin(self.rotation_freq[i, k]), torch.cos(self.rotation_freq[i, k])]
+#             ]
+#             for i in range(self.max_seq_len) for k in range(self.d_k//2)
+#         ])
+#         rotation_matrix_shaped = rearrange(rotation_matrix, '(i k) d1 d2 -> i k d1 d2', i=self.max_seq_len, k=self.d_k//2)
+#         self.register_buffer("rotation_matrix_shaped", rotation_matrix_shaped)
+
+
+#     def forward(self, x: torch.Tensor, token_positions: torch.Tensor) -> torch.Tensor:
+#         """
+#         Apply rotary positional embedding to the input tensor.
+
+#         Args:
+#             x (torch.Tensor): Input tensor of shape (..., seq_len, d_k)
+#             token_positions (torch.Tensor): Tensor containing token positions of shape (..., seq_len)
+
+#         Returns:
+#             torch.Tensor: Tensor with rotary positional embeddings applied, same shape as input x
+#         """
+#         # convert input tensor to pairs of size 2 for rotation
+#         x_pair = rearrange(x, '... seq_len (k1 k2) -> ... seq_len k1 k2', k2=2)
+
+#         # select the appropriate rotation matrices for the given token positions
+#         rotation_matrix_selected = self.rotation_matrix_shaped[token_positions]
+
+#         # apply the rotation matrices to the input pairs
+#         x_pair_rotated = einsum(rotation_matrix_selected, x_pair, '... seq_len k d1 d2, ... seq_len k d2 -> ... seq_len k d1')
+
+#         # reshaped back to the original input shape
+#         x_vector_rotated = rearrange(x_pair_rotated,  '... seq_len k d2 -> ... seq_len (k d2)')
+
+#         return x_vector_rotated
+
+
 class RotaryPositionalEmbedding(torch.nn.Module):
     """
-    Rotary Positional Embedding module.
-    Args:
+    A module for applying Rotary Positional Embedding to input tensors.
+    Attributes:
         theta (float): Base frequency for the rotary embeddings
         d_k (int): Dimension of the key/query vectors
         max_seq_len (int): Maximum sequence length that the embedding can handle
         device (torch.device | None): Device to store the parameters on
+        rotation_matrix_shaped (torch.Tensor): Precomputed rotation matrices for the rotary embeddings
     """
+
     def __init__(self, theta: float, d_k: int, max_seq_len: int, device=None):
         super().__init__()
         self.theta = theta
-        #self.theta = torch.deg2rad(torch.tensor(theta))  # Radians per token position
+        # self.theta = torch.deg2rad(torch.tensor(theta))  # Radians per token position
 
         self.d_k = d_k
         self.max_seq_len = max_seq_len
         self.device = device
 
-        self.i = torch.arange(self.max_seq_len, device=self.device)
-        exponent = torch.tensor([(2*k - 2)/self.d_k for k in range(1, self.d_k//2 + 1)], device=self.device)
-        self.den = torch.tensor([self.theta ** e for e in exponent], device=self.device)
+        i = torch.arange(self.max_seq_len, device=self.device)
+        # exponent = torch.tensor([(2*k - 2)/self.d_k for k in range(1, self.d_k//2 + 1)], device=self.device)
+        # self.den = torch.tensor([self.theta ** e for e in exponent], device=self.device)
+        exponent = torch.arange(0, self.d_k // 2, device=self.device) * 2 / self.d_k
+        den = self.theta**exponent
 
-        self.rotation_freq = torch.einsum("i, k -> i k", self.i, 1/self.den)
-        #self.rotation_freq = torch.deg2rad(self.rotation_freq)
+        self.rotation_freq = torch.einsum("i, k -> i k", i, 1 / den)
 
-        print(type(self.rotation_freq))
-
-        rotation_matrix= torch.Tensor([
-            [
-                [torch.cos(self.rotation_freq[i, k]), -torch.sin(self.rotation_freq[i, k])],
-                [torch.sin(self.rotation_freq[i, k]), torch.cos(self.rotation_freq[i, k])]
-            ]
-            for i in range(self.max_seq_len) for k in range(self.d_k//2) 
-        ])
-        rotation_matrix_shaped = rearrange(rotation_matrix, '(i k) d1 d2 -> i k d1 d2', i=self.max_seq_len, k=self.d_k//2)
-        self.register_buffer("rotation_matrix_shaped", rotation_matrix_shaped)
-        
+        cos_freq = torch.cos(self.rotation_freq)
+        sin_freq = torch.sin(self.rotation_freq)
+        self.register_buffer("cos_freq", cos_freq)
+        self.register_buffer("sin_freq", sin_freq)
 
     def forward(self, x: torch.Tensor, token_positions: torch.Tensor) -> torch.Tensor:
-        # Implement the rotary positional embedding forward pass
-        # Typically involves computing sinusoidal embeddings and applying them to the input
-        # Here we just return the input for now as a placeholder
-        x_pair = rearrange(x, '... seq_len (k1 k2) -> ... seq_len k1 k2', k2=2)
-        rotation_matrix_selected = self.rotation_matrix_shaped[token_positions]
-        x_pair_rotated = einsum(rotation_matrix_selected, x_pair, '... seq_len dk_2 d1 d2, ... seq_len dk_2 d2 -> ... seq_len dk_2 d1')
-        x_vector_rotated = rearrange(x_pair_rotated,  '... seq_len dk_2 d2 -> ... seq_len (dk_2 d2)')
+        """
+        Apply rotary positional embedding to the input tensor.
+
+        Args:
+            x (torch.Tensor): Input tensor of shape (..., seq_len, d_k)
+            token_positions (torch.Tensor): Tensor containing token positions of shape (..., seq_len)
+
+        Returns:
+            torch.Tensor: Tensor with rotary positional embeddings applied, same shape as input x
+        """
+        # convert input tensor to pairs of size 2 for rotation
+        x_pair = rearrange(x, "... seq_len (k1 k2) -> ... seq_len k1 k2", k2=2)
+
+        # select the appropriate rotation matrices for the given token positions
+        # rotation_matrix_selected = self.rotation_matrix_shaped[token_positions]
+
+        # apply the rotation matrices to the input pairs
+        # x_pair_rotated = torch.zeros_like(x_pair)
+        cos_value = self.cos_freq[token_positions]
+        sin_value = self.sin_freq[token_positions]
+        x_pair_even = x_pair[..., 0] * cos_value - x_pair[..., 1] * sin_value
+        x_pair_odd = x_pair[..., 0] * sin_value + x_pair[..., 1] * cos_value
+
+        # reshaped back to the original input shape
+        x_pair_rotated = torch.stack([x_pair_even, x_pair_odd], dim=-1)
+        x_vector_rotated = rearrange(x_pair_rotated, "... seq_len k d2 -> ... seq_len (k d2)")
 
         return x_vector_rotated
+
+
+class Softmax(torch.nn.Module):
+    """
+    Compute the softmax of the input tensor along the specified dimension.
+    This implementation is numerically stable by subtracting the maximum value
+    along the specified dimension before exponentiation.
+    """
+
+    def __init__(self, device=None):
+        super().__init__()
+        self.device = device
+
+    def forward(self, x: torch.Tensor, i: int) -> torch.Tensor:
+        """
+        Compute the softmax of the input tensor along the specified dimension i.
+
+        Args:
+            x (torch.Tensor): Input tensor.
+            i (int): Dimension along which to compute the softmax.
+
+        Returns:
+            torch.Tensor: Softmax of the input tensor along dimension i.
+        """
+        # select i dimension
+        # x_i = torch.select(x, index=i)
+        if self.device:
+            x = x.to(self.device)
+
+        x_max, _ = x.max(dim=i, keepdim=True)
+        x_normalized = x - x_max
+        x_exp = torch.exp(x_normalized)
+        x_sum = x_exp.sum(dim=i, keepdim=True)
+        return x_exp / x_sum
+
+
+class ScaledDotProductAttention(torch.nn.Module):
+    """
+    A module for applying the scaled dot production attention to the input data.
+
+    The module takes as input keys, queries and values.
+    It can also accepts an optional user-provided boolean mask.
+
+    Shapes:
+     - Query, Key, Values: (batch_size, ..., seq_len, d_v) where ... represents any number of other-batch like dimension
+     - Mask: (seq_len, seq_len)
+    """
+
+    def __init__(self, device: None = None):
+        super().__init__()
+        self.device = device
+        self.softmax = Softmax(device=self.device)
+
+    def forward(
+        self,
+        query: Float[torch.Tensor, "batch_size ... seq_len d_k"],
+        keys: Float[torch.Tensor, "batch_size ... seq_len d_k"],
+        values: Float[torch.Tensor, "batch_size ... seq_len d_v"],
+        mask: Float[torch.Tensor, "seq_len seq_len"] | None,
+    ):
+        dim = query.shape[-1]
+
+        # transpose the query
+        query_transposed = rearrange(query, "batch_size ... seq_len d_k -> batch_size ... d_k seq_len")
+
+        # dot product: Q^T K
+        scores = torch.einsum("b ... d n, b ... m d -> b ... n m", query_transposed, keys)
+
+        scores /= torch.sqrt(torch.tensor(dim))
+
+        if mask is not None:
+            scores=scores.masked_fill(~mask, -torch.inf)
+
+        soft_score = self.softmax(scores, i=-1)
+
+        #print("soft scores: ", soft_score)
+
+        att_vectors = torch.einsum("b ... n m, b ... m d -> b ... n d", soft_score, values)
+
+        return att_vectors

@@ -1,5 +1,6 @@
 import torch
 
+
 def linear_weight_init(out_features: int, in_features: int):
     """
     Initialize the weights for a linear layer using truncated normal distribution.
@@ -11,9 +12,10 @@ def linear_weight_init(out_features: int, in_features: int):
     Returns:
         torch.Tensor: Initialized weight tensor of shape (out_features, in_features)
     """
-    std = torch.sqrt(torch.tensor(2)/(in_features + out_features))
-    #return torch.clip(torch.normal(mean=0, std=std, size=(out_features, in_features)), -3*std, 3*std)
-    return torch.nn.init.trunc_normal_(torch.empty(out_features, in_features), mean=0, std=std, a=-3*std, b=3*std)
+    std = torch.sqrt(torch.tensor(2) / (in_features + out_features))
+    # return torch.clip(torch.normal(mean=0, std=std, size=(out_features, in_features)), -3*std, 3*std)
+    return torch.nn.init.trunc_normal_(torch.empty(out_features, in_features), mean=0, std=std, a=-3 * std, b=3 * std)
+
 
 def embedding_init(num_embeddings: int, embedding_dim: int):
     """

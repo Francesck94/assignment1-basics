@@ -3,20 +3,19 @@ from einops import einsum, rearrange, reduce
 from cs336_basics.transformer_lm.helpers.weight_init import linear_weight_init, embedding_init
 
 
-
-
 class LinearLayer(torch.nn.Module):
     """
-    Linear layer block that performs linear transformation y = Wx.  
+    Linear layer block that performs linear transformation y = Wx.
     Args:
         in_features: int final dimension of the input
         out_features: int final dimension of the output
         device: torch.device | None = None Device to store the parameters on
         dtype: torch.dtype | None = None Data type of the parameters
     """
+
     def __init__(self, in_features, out_features, device=None, dtype=None):
         super().__init__()
-        #self.weight = torch.normal(mean=0, std=torch.sqrt(2/(in_features + out_features)))
+        # self.weight = torch.normal(mean=0, std=torch.sqrt(2/(in_features + out_features)))
         self.in_features = in_features
         self.out_features = out_features
         self.weight = torch.nn.Parameter(linear_weight_init(out_features, in_features))
@@ -26,25 +25,28 @@ class LinearLayer(torch.nn.Module):
             self.weight = self.weight.to(dtype)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        #return x @ self.weight.T # [batch, out_features] 
+        # return x @ self.weight.T # [batch, out_features]
         y = torch.einsum("o i, b ... i -> b ... o", self.weight, x)
         return y
 
 
 class EmbeddingLayer(torch.nn.Module):
     """
-    Embedding layer block that converts token indices into dense vectors.  
+    Embedding layer block that converts token indices into dense vectors.
     Args:
         num_embeddings: int size of the vocabulary
         embedding_dim: int dimension of the embedding vectors, usually denoted as d_model
         device: torch.device | None = None Device to store the parameters on
         dtype: torch.dtype | None = None Data type of the parameters
     """
+
     def __init__(self, num_embeddings, embedding_dim, device=None, dtype=None):
         super().__init__()
         self.num_embeddings = num_embeddings
         self.embedding_dim = embedding_dim
-        self.weight = torch.nn.Parameter(embedding_init(num_embeddings, embedding_dim)) # (num_embeddings, embedding_dim)
+        self.weight = torch.nn.Parameter(
+            embedding_init(num_embeddings, embedding_dim)
+        )  # (num_embeddings, embedding_dim)
         if device is not None:
             self.weight = self.weight.to(device)
         if dtype is not None:
@@ -59,16 +61,16 @@ class RMSLayerNorm(torch.nn.Module):
     Root Mean Square Layer Normalization (RMSNorm) block.
     Args:
         d_model: hidden dimension of the model
-        eps: float = 1e-5 
+        eps: float = 1e-5
         device: torch.device | None = None Device to store the parameters on
         dtype: torch.dtype | None = None Data type of the parameters
     """
 
     def __init__(self, d_model: int, eps: float = 1e-5, device=None, dtype=None):
-        super().__init__() 
+        super().__init__()
         self.d_model = d_model
         self.eps = eps
-        self.g = torch.nn.Parameter(torch.ones(d_model)) # (d_model)
+        self.g = torch.nn.Parameter(torch.ones(d_model))  # (d_model)
         if device is not None:
             self.g = self.g.to(device)
         if dtype is not None:
@@ -82,12 +84,9 @@ class RMSLayerNorm(torch.nn.Module):
         rms_a = torch.sqrt(rms_a)
 
         x_norm = torch.divide(x, rms_a)
-        
-        result = torch.mul(x_norm, self.g) #
+
+        result = torch.mul(x_norm, self.g)  #
         return result.to(in_dtype)
-
-
-
 
 
 if __name__ == "__main__":
@@ -102,7 +101,7 @@ if __name__ == "__main__":
     print("linear layer output shape:", y.shape)
     print("linear layer weight shape:", linear_layer.weight.shape)
 
-    print("\n","-"*100)
+    print("\n", "-" * 100)
     # Example usage for EmbeddingLayer
     vocab_size = 10
     embedding_dim = 4
