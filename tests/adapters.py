@@ -15,6 +15,7 @@ from cs336_basics.transformer_lm.pre_norm_blocks import SwiGluFFN
 from cs336_basics.transformer_lm.pre_norm_blocks import RotaryPositionalEmbedding
 from cs336_basics.transformer_lm.pre_norm_blocks import Softmax
 from cs336_basics.transformer_lm.pre_norm_blocks import ScaledDotProductAttention
+from cs336_basics.transformer_lm.pre_norm_blocks import MultiHeadSelfAttention
 
 def run_linear(
     d_in: int,
@@ -163,7 +164,14 @@ def run_multihead_self_attention(
         Float[Tensor, " ... sequence_length d_model"]: Tensor with the output of running your optimized, batched multi-headed attention
         implementation with the given QKV projection weights and input features.
     """
-    raise NotImplementedError
+    #raise NotImplementedError
+    mha = MultiHeadSelfAttention(d_model, num_heads=num_heads)
+    mha.weight_q.data = q_proj_weight
+    mha.weight_k.data = k_proj_weight
+    mha.weight_v.data = v_proj_weight
+    mha.weight_o.data = o_proj_weight
+
+    return mha(in_features) 
 
 
 def run_multihead_self_attention_with_rope(
