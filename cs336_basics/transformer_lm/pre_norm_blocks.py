@@ -278,7 +278,7 @@ class ScaledDotProductAttention(torch.nn.Module):
         # dot product: Q^T K
         #scores = torch.einsum("b ... d n, b ... m d -> b ... n m", query_transposed, keys)
 
-        scores = torch.einsum("b ... n d, b ... m d -> b ... n m", query, keys)
+        scores = torch.einsum("b ... n d, b ... m d -> b ... n m", query, keys) # n = seq_len of query, m = seq_len of key
 
         scores /= torch.sqrt(torch.tensor(dim))
 
@@ -304,7 +304,7 @@ class MultiHeadSelfAttention(torch.nn.Module):
         num_heads (int): Number of heads to use in multi-head self-attention.
 
     """
-    def __init__(self, d_model: int, num_heads: int, device = None):
+    def __init__(self, d_model: int, num_heads: int, theta: Optional[Float] = None, max_seq_len: Optional[int] = None, device = None):
 
         super().__init__()
 
@@ -326,6 +326,10 @@ class MultiHeadSelfAttention(torch.nn.Module):
 
         self.weight_o = torch.nn.Parameter(linear_weight_init(self.d_model, int(self.num_heads*self.d_v) ))
 
+        # For RoPe
+        self.theta = theta
+        self.max_seq_len = max_seq_len
+
         if self.device:
             self.weight_q = self.weight_q.to(device)
             self.weight_k = self.weight_k.to(device)
@@ -334,29 +338,39 @@ class MultiHeadSelfAttention(torch.nn.Module):
 
         self.sda = ScaledDotProductAttention(device=device)
 
-        #self.rope = RotaryPositionalEmbedding(theta=1000, d_k=self.d_k, max_seq_len=self.max_seq_len)
+        if (self.theta is not None and self.max_seq_len is not None):
+            self.rope = RotaryPositionalEmbedding(theta=1000, d_k=self.d_k, max_seq_len=self.max_seq_len)
+        else:
+            self.rope = None
 
 
-    def forward(self, x: Float[torch.Tensor, "... seq_len d_model"]) -> torch.Tensor:
+    def forward(self, x: Float[torch.Tensor, "... seq_len d_model"], pos_ids: Optional[torch.Tensor]=None, **kwargs) -> torch.Tensor:
 
-        q = einsum(self.weight_q, x, "h_d_k d_model, ... d_model ->  ... h_d_k")
-        k = einsum(self.weight_k, x, "h_d_k d_model, ... d_model ->  ... h_d_k")
-        v = einsum(self.weight_v, x, "h_d_v d_model, ... d_model ->  ... h_d_v")
+        q = einsum(self.weight_q, x, "h_d_k d_model, ... seq_len d_model ->  ... seq_len h_d_k")
+        k = einsum(self.weight_k, x, "h_d_k d_model, ... seq_len d_model ->  ... seq_len h_d_k")
+        v = einsum(self.weight_v, x, "h_d_v d_model, ... seq_len d_model ->  ... seq_len h_d_v")
 
-        q = rearrange(q, "... (n_heads d_k) -> ... h d_k", h=self.num_heads, d_k=self.d_k)
-        k = rearrange(k, "... (n_heads d_k) -> ... h d_k", h=self.num_heads, d_k=self.d_k)
-        v = rearrange(v, "... (n_heads d_v) -> ... h d_v", h=self.num_heads, d_v=self.d_v)
+        q = rearrange(q, "... seq_len (h d_k) -> ... h seq_len d_k", h=self.num_heads)
+        k = rearrange(k, "... seq_len (h d_k) -> ... h seq_len d_k", h=self.num_heads)
+        v = rearrange(v, "... seq_len (h d_v) -> ... h seq_len d_v", h=self.num_heads)
 
+        seq_len = x.shape[-2]
 
-        mask = torch.triu(torch.ones(x.shape[-2], x.shape[-2], device=x.device))
-        #q_rotate = self.rope(q)
-        #k_rotate = self.rope(k)
+        mask = torch.triu(torch.ones(seq_len, seq_len, device=x.device), diagonal=1)
+        mask = torch.Tensor.bool(mask)
+        mask = ~mask
+
+        if self.rope and pos_ids is not None:
+            q = self.rope(q, pos_ids)
+            k = self.rope(k, pos_ids)
+
         att_score_heads = self.sda(q, k, v, mask)
 
-        att_score = einsum(self.weight_o, att_score_heads, " d_model (n_heads d_v), n_heads ... d_v -> ... d_model")
-        
+        out_new = rearrange(att_score_heads, "... h seq_len d_v -> ... seq_len (h d_v)")
+        mha_out = einsum(self.weight_o, out_new, "d_model h_d_v, ... seq_len (h_d_v) -> ... seq_len d_model")
 
-        return att_score
+
+        return mha_out
 
 
 

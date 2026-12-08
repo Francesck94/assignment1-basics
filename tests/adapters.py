@@ -211,8 +211,13 @@ def run_multihead_self_attention_with_rope(
         Float[Tensor, " ... sequence_length d_model"]: Tensor with the output of running your optimized, batched multi-headed attention
         implementation with the given QKV projection weights and input features.
     """
-    raise NotImplementedError
+    mha = MultiHeadSelfAttention(d_model, num_heads=num_heads, max_seq_len=max_seq_len, theta=theta)
+    mha.weight_q.data = q_proj_weight
+    mha.weight_k.data = k_proj_weight
+    mha.weight_v.data = v_proj_weight
+    mha.weight_o.data = o_proj_weight
 
+    return mha(in_features, pos_ids=token_positions)
 
 def run_rope(
     d_k: int,
