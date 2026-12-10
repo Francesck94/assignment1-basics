@@ -339,7 +339,7 @@ class MultiHeadSelfAttention(torch.nn.Module):
         self.sda = ScaledDotProductAttention(device=device)
 
         if (self.theta is not None and self.max_seq_len is not None):
-            self.rope = RotaryPositionalEmbedding(theta=1000, d_k=self.d_k, max_seq_len=self.max_seq_len)
+            self.rope = RotaryPositionalEmbedding(theta=self.theta, d_k=self.d_k, max_seq_len=self.max_seq_len)
         else:
             self.rope = None
 
@@ -360,7 +360,7 @@ class MultiHeadSelfAttention(torch.nn.Module):
         mask = torch.Tensor.bool(mask)
         mask = ~mask
 
-        if self.rope and pos_ids is not None:
+        if (self.rope is not None) and (pos_ids is not None):
             q = self.rope(q, pos_ids)
             k = self.rope(k, pos_ids)
 
