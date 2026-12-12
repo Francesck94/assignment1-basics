@@ -4,6 +4,7 @@ from jaxtyping import Float
 from einops import einsum, rearrange, reduce
 from typing import Optional
 
+
 class SiLU(torch.nn.Module):
     """
     SiLU activation function module.
@@ -242,14 +243,15 @@ class ScaledDotProductAttention(torch.nn.Module):
     A module for applying the scaled dot production attention to the input data.
 
     The module takes as input keys, queries and values.
-    It can also accepts an optional user-provided boolean mask.
+    It can also accepts an optional user-provided boolean mask. 
+    The mask should have True for positions that are allowed to attend and False for positions that should be masked.
 
     Shapes:
      - Query, Key, Values: (batch_size, ..., seq_len, d_v) where ... represents any number of other-batch like dimension
      - Mask: (seq_len, seq_len)
     """
 
-    def __init__(self, device = None):
+    def __init__(self, device=None):
         super().__init__()
         self.device = device
         self.softmax = Softmax(device=self.device)
@@ -273,21 +275,24 @@ class ScaledDotProductAttention(torch.nn.Module):
                 mask = mask.to(self.device)
 
         # transpose the query -  commented this, since it can be avoided using einsum
-        #query_transposed = rearrange(query, "batch_size ... seq_len d_k -> batch_size ... d_k seq_len")
+        # query_transposed = rearrange(query, "batch_size ... seq_len d_k -> batch_size ... d_k seq_len")
 
         # dot product: Q^T K
-        #scores = torch.einsum("b ... d n, b ... m d -> b ... n m", query_transposed, keys)
+        # scores = torch.einsum("b ... d n, b ... m d -> b ... n m", query_transposed, keys)
 
-        scores = torch.einsum("b ... n d, b ... m d -> b ... n m", query, keys) # n = seq_len of query, m = seq_len of key
+        scores = torch.einsum(
+            "b ... n d, b ... m d -> b ... n m", query, keys
+        )  # n = seq_len of query, m = seq_len of key
 
         scores /= torch.sqrt(torch.tensor(dim))
 
         if mask is not None:
-            scores=scores.masked_fill(~mask, -torch.inf)
+            # Complement the mask to indicate positions that should be masked (False)
+            scores = scores.masked_fill(~mask, -torch.inf)
 
         soft_score = self.softmax(scores, i=-1)
 
-        #print("soft scores: ", soft_score)
+        # print("soft scores: ", soft_score)
 
         att_vectors = torch.einsum("b ... n m, b ... m d -> b ... n d", soft_score, values)
 
@@ -304,7 +309,15 @@ class MultiHeadSelfAttention(torch.nn.Module):
         num_heads (int): Number of heads to use in multi-head self-attention.
 
     """
-    def __init__(self, d_model: int, num_heads: int, theta: Optional[Float] = None, max_seq_len: Optional[int] = None, device = None):
+
+    def __init__(
+        self,
+        d_model: int,
+        num_heads: int,
+        theta: Optional[Float] = None,
+        max_seq_len: Optional[int] = None,
+        device=None,
+    ):
 
         super().__init__()
 
@@ -312,19 +325,19 @@ class MultiHeadSelfAttention(torch.nn.Module):
         self.num_heads = num_heads
         self.device = device
 
-        self.d_k = int(self.d_model/self.num_heads)
+        self.d_k = int(self.d_model / self.num_heads)
         self.d_v = self.d_k
 
-        #self.max_seq_len = max_seq_len
-        self.weight_q = torch.nn.Parameter(linear_weight_init(int(self.num_heads*self.d_k), self.d_model))
-        self.weight_k = torch.nn.Parameter(linear_weight_init(int(self.num_heads*self.d_k), self.d_model))
-        self.weight_v = torch.nn.Parameter(linear_weight_init(int(self.num_heads*self.d_v), self.d_model))
+        # self.max_seq_len = max_seq_len
+        self.weight_q = torch.nn.Parameter(linear_weight_init(int(self.num_heads * self.d_k), self.d_model))
+        self.weight_k = torch.nn.Parameter(linear_weight_init(int(self.num_heads * self.d_k), self.d_model))
+        self.weight_v = torch.nn.Parameter(linear_weight_init(int(self.num_heads * self.d_v), self.d_model))
 
         # self.weight_q = rearrange(self.weight_q, "(n_heads d_k) d_model -> n_heads d_k d_model", d_k=self.d_k)
         # self.weight_k = rearrange(self.weight_k, "(n_heads d_k) d_model -> n_heads d_k d_model", d_k = self.d_k)
         # self.weight_v = rearrange(self.weight_v, "(n_heads d_v) d_model -> n_heads d_v d_model", d_v=self.d_v)
 
-        self.weight_o = torch.nn.Parameter(linear_weight_init(self.d_model, int(self.num_heads*self.d_v) ))
+        self.weight_o = torch.nn.Parameter(linear_weight_init(self.d_model, int(self.num_heads * self.d_v)))
 
         # For RoPe
         self.theta = theta
@@ -338,13 +351,14 @@ class MultiHeadSelfAttention(torch.nn.Module):
 
         self.sda = ScaledDotProductAttention(device=device)
 
-        if (self.theta is not None and self.max_seq_len is not None):
+        if self.theta is not None and self.max_seq_len is not None:
             self.rope = RotaryPositionalEmbedding(theta=self.theta, d_k=self.d_k, max_seq_len=self.max_seq_len)
         else:
             self.rope = None
 
-
-    def forward(self, x: Float[torch.Tensor, "... seq_len d_model"], pos_ids: Optional[torch.Tensor]=None, **kwargs) -> torch.Tensor:
+    def forward(
+        self, x: Float[torch.Tensor, "... seq_len d_model"], pos_ids: Optional[torch.Tensor] = None, **kwargs
+    ) -> torch.Tensor:
 
         q = einsum(self.weight_q, x, "h_d_k d_model, ... seq_len d_model ->  ... seq_len h_d_k")
         k = einsum(self.weight_k, x, "h_d_k d_model, ... seq_len d_model ->  ... seq_len h_d_k")
@@ -358,7 +372,7 @@ class MultiHeadSelfAttention(torch.nn.Module):
 
         mask = torch.triu(torch.ones(seq_len, seq_len, device=x.device), diagonal=1)
         mask = torch.Tensor.bool(mask)
-        mask = ~mask
+        #mask = ~mask
 
         if (self.rope is not None) and (pos_ids is not None):
             q = self.rope(q, pos_ids)
@@ -369,13 +383,106 @@ class MultiHeadSelfAttention(torch.nn.Module):
         out_new = rearrange(att_score_heads, "... h seq_len d_v -> ... seq_len (h d_v)")
         mha_out = einsum(self.weight_o, out_new, "d_model h_d_v, ... seq_len (h_d_v) -> ... seq_len d_model")
 
-
         return mha_out
 
 
+class MultiHeadSelfAttentionV2(torch.nn.Module):
+    """
+    A module for applying MultiHead Self Attention.
+    Folllowing Vaswani et al. [2017], dk = dv = dmodel/h.
 
+    Attributes:
+        d_model (int): Dimensionality of the Transformer block inputs.
+        num_heads (int): Number of heads to use in multi-head self-attention.
+
+    """
+
+    def __init__(
+        self,
+        d_model: int,
+        num_heads: int,
+        theta: Optional[Float] = None,
+        max_seq_len: Optional[int] = None,
+        device=None,
+    ):
+
+        super().__init__()
+
+        self.d_model = d_model
+        self.num_heads = num_heads
+        self.device = device
+
+        self.d_k = int(self.d_model / self.num_heads)
+        self.d_v = self.d_k
+
+        # self.max_seq_len = max_seq_len
+        weight_q = linear_weight_init(int(self.num_heads * self.d_k), self.d_model)
+        weight_k = linear_weight_init(int(self.num_heads * self.d_k), self.d_model)
+        weight_v = linear_weight_init(int(self.num_heads * self.d_v), self.d_model)
+
+        self.weight_o = torch.nn.Parameter(linear_weight_init(self.d_model, int(self.num_heads * self.d_v)))
+        self.weight_proj = torch.nn.Parameter(torch.concat([weight_q, weight_k, weight_v], dim=0))
+
+        # For RoPe
+        self.theta = theta
+        self.max_seq_len = max_seq_len
+
+        if self.device:
+            self.weight_proj = self.weight_proj.to(device)
+            self.weight_o = self.weight_o.to(device)
+
+        # if self.device:
+        #     self.weight_proj = self.weight_proj.to(device)
+
+        self.sda = ScaledDotProductAttention(device=device)
+
+        if self.theta is not None and self.max_seq_len is not None:
+            self.rope = RotaryPositionalEmbedding(theta=self.theta, d_k=self.d_k, max_seq_len=self.max_seq_len)
+        else:
+            self.rope = None
+
+    def forward(
+        self, x: Float[torch.Tensor, "... seq_len d_model"], pos_ids: Optional[torch.Tensor] = None, **kwargs
+    ) -> torch.Tensor:
+
+        # q = einsum(self.weight_q, x, "h_d_k d_model, ... seq_len d_model ->  ... seq_len h_d_k")
+        # k = einsum(self.weight_k, x, "h_d_k d_model, ... seq_len d_model ->  ... seq_len h_d_k")
+        # v = einsum(self.weight_v, x, "h_d_v d_model, ... seq_len d_model ->  ... seq_len h_d_v")
+
+        # q = rearrange(q, "... seq_len (h d_k) -> ... h seq_len d_k", h=self.num_heads)
+        # k = rearrange(k, "... seq_len (h d_k) -> ... h seq_len d_k", h=self.num_heads)
+        # v = rearrange(v, "... seq_len (h d_v) -> ... h seq_len d_v", h=self.num_heads)
+
+        out = einsum(self.weight_proj, x, "d d_model, ... seq_len d_model -> ... seq_len d")
+        q, k, v = torch.split(
+            out, [self.num_heads * self.d_k, self.num_heads * self.d_k, self.num_heads * self.d_v], dim=-1
+        )
+        q = rearrange(q, "... seq_len (h d_k) -> ... h seq_len d_k", h=self.num_heads)
+        k = rearrange(k, "... seq_len (h d_k) -> ... h seq_len d_k", h=self.num_heads)
+        v = rearrange(v, "... seq_len (h d_v) -> ... h seq_len d_v", h=self.num_heads)
+
+        seq_len = x.shape[-2]
+
+        ### Create an attention mask for causal attention (upper triangular part is masked)
+        # Example of a causal attention mask for a sequence of length 6
+        # [[ True, False, False, False, False, False],
+        # [ True,  True, False, False, False, False],
+        # [ True,  True,  True, False, False, False],
+        # [ True,  True,  True,  True, False, False],
+        # [ True,  True,  True,  True,  True, False],
+        # [ True,  True,  True,  True,  True,  True]])
         
+        mask = ~torch.triu(
+            torch.ones(seq_len, seq_len, device=x.device, dtype=torch.bool),
+              diagonal=1)
 
+        if (self.rope is not None) and (pos_ids is not None):
+            q = self.rope(q, pos_ids)
+            k = self.rope(k, pos_ids)
 
+        att_score_heads = self.sda(q, k, v, mask)
 
-        
+        out_new = rearrange(att_score_heads, "... h seq_len d_v -> ... seq_len (h d_v)")
+        mha_out = einsum(self.weight_o, out_new, "d_model h_d_v, ... seq_len (h_d_v) -> ... seq_len d_model")
+
+        return mha_out
