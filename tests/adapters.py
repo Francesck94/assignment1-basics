@@ -172,7 +172,8 @@ def run_multihead_self_attention(
     # mha.weight_o.data = o_proj_weight
 
     # return mha(in_features) 
-    mha = MultiHeadSelfAttentionV2(d_model, num_heads=num_heads)
+    max_seq_len = in_features.shape[-2]
+    mha = MultiHeadSelfAttentionV2(d_model, num_heads=num_heads, max_seq_len=max_seq_len)
     mha.weight_proj.data = torch.concat([q_proj_weight, k_proj_weight, v_proj_weight], dim=0)
     
     mha.weight_o.data = o_proj_weight

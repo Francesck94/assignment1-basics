@@ -431,10 +431,13 @@ class MultiHeadSelfAttentionV2(torch.nn.Module):
             self.weight_proj = self.weight_proj.to(device)
             self.weight_o = self.weight_o.to(device)
 
-        # if self.device:
-        #     self.weight_proj = self.weight_proj.to(device)
 
         self.sda = ScaledDotProductAttention(device=device)
+
+        if self.max_seq_len is not None:
+            self.register_buffer("mask", ~torch.triu(
+                        torch.ones(max_seq_len, max_seq_len, device=device, dtype=torch.bool),
+                        diagonal=1))
 
         if self.theta is not None and self.max_seq_len is not None:
             self.rope = RotaryPositionalEmbedding(theta=self.theta, d_k=self.d_k, max_seq_len=self.max_seq_len)
@@ -472,9 +475,13 @@ class MultiHeadSelfAttentionV2(torch.nn.Module):
         # [ True,  True,  True,  True,  True, False],
         # [ True,  True,  True,  True,  True,  True]])
         
-        mask = ~torch.triu(
-            torch.ones(seq_len, seq_len, device=x.device, dtype=torch.bool),
-              diagonal=1)
+        # Commented since it is now handled by the pre-registered buffer `self.mask`
+        if self.mask is None:
+            mask = ~torch.triu(
+                torch.ones(seq_len, seq_len, device=x.device, dtype=torch.bool),
+                diagonal=1)
+        else:
+            mask = self.mask[:seq_len, :seq_len]
 
         if (self.rope is not None) and (pos_ids is not None):
             q = self.rope(q, pos_ids)
